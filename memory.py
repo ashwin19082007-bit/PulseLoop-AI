@@ -1,5 +1,26 @@
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+
 from config import get_hindsight_client, BANK_ID
+
+
+def _run_hindsight_async(method_name, **kwargs):
+    """Run an async Hindsight SDK request outside Streamlit's event loop."""
+
+    def run_request():
+        async def request():
+            client = get_hindsight_client()
+            try:
+                method = getattr(client, method_name)
+                return await method(**kwargs)
+            finally:
+                await client.aclose()
+
+        return asyncio.run(request())
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        return executor.submit(run_request).result()
 
 
 def store_feedback(feedback, source="manual", customer_id="anonymous"):
@@ -65,53 +86,42 @@ def store_decision(decision, feedback_ids, product_update_ids):
 def search_feedback(query):
     """Retrieve relevant historical feedback."""
 
-    client = get_hindsight_client()
+    result = _run_hindsight_async(
+        "arecall",
+        bank_id=BANK_ID,
+        query=query,
+        budget="mid",
+        include_chunks=True,
+    )
 
-    try:
-        result = client.recall(
-            bank_id=BANK_ID,
-            query=query,
-            budget="mid",
-            include_chunks=True,
-        )
-
-        return [
-            {
-                "text": memory.text,
-                "chunk_text": [
-                    chunk.text
-                    for chunk in (result.chunks or {}).values()
-                    if chunk and chunk.text
-                ],
-                "type": memory.type,
-                "metadata": memory.metadata or {},
-                "document_id": memory.document_id,
-                "occurred_start": memory.occurred_start,
-                "occurred_end": memory.occurred_end,
-            }
-            for memory in result.results
-        ]
-
-    finally:
-        client.close()
+    return [
+        {
+            "text": memory.text,
+            "chunk_text": [
+                chunk.text
+                for chunk in (result.chunks or {}).values()
+                if chunk and chunk.text
+            ],
+            "type": memory.type,
+            "metadata": memory.metadata or {},
+            "document_id": memory.document_id,
+            "occurred_start": memory.occurred_start,
+            "occurred_end": memory.occurred_end,
+        }
+        for memory in result.results
+    ]
 
 
 def analyze_feedback_history(query):
     """Reason over historical feedback using Hindsight."""
 
-    client = get_hindsight_client()
-
-    try:
-        response = client.reflect(
-            bank_id=BANK_ID,
-            query=query,
-            budget="mid"
-        )
-
-        return response.text
-
-    finally:
-        client.close()
+    response = _run_hindsight_async(
+        "areflect",
+        bank_id=BANK_ID,
+        query=query,
+        budget="mid",
+    )
+    return response.text
 
 
 def initialize_bank():

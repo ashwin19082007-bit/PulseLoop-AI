@@ -1,8 +1,9 @@
+import asyncio
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
-from memory import search_feedback, store_decision
+from memory import analyze_feedback_history, search_feedback, store_decision
 
 
 class SearchFeedbackTests(unittest.TestCase):
@@ -25,7 +26,8 @@ class SearchFeedbackTests(unittest.TestCase):
         )
 
         with patch("memory.get_hindsight_client") as get_client:
-            get_client.return_value.recall.return_value = response
+            get_client.return_value.arecall = AsyncMock(return_value=response)
+            get_client.return_value.aclose = AsyncMock()
             results = search_feedback("checkout")
 
         self.assertEqual(results[0]["text"], "Extracted semantic summary.")
@@ -33,12 +35,13 @@ class SearchFeedbackTests(unittest.TestCase):
             results[0]["chunk_text"],
             ["Original raw chunk text.", "Second raw chunk text."],
         )
-        get_client.return_value.recall.assert_called_once_with(
+        get_client.return_value.arecall.assert_awaited_once_with(
             bank_id="pulseloop-feedback",
             query="checkout",
             budget="mid",
             include_chunks=True,
         )
+        get_client.return_value.aclose.assert_awaited_once()
 
     def test_returns_empty_chunk_text_without_chunks(self):
         response = SimpleNamespace(
@@ -56,7 +59,8 @@ class SearchFeedbackTests(unittest.TestCase):
         )
 
         with patch("memory.get_hindsight_client") as get_client:
-            get_client.return_value.recall.return_value = response
+            get_client.return_value.arecall = AsyncMock(return_value=response)
+            get_client.return_value.aclose = AsyncMock()
             results = search_feedback("checkout")
 
         self.assertEqual(results[0]["text"], "Extracted semantic summary.")
@@ -66,10 +70,33 @@ class SearchFeedbackTests(unittest.TestCase):
         response = SimpleNamespace(results=[], chunks=None)
 
         with patch("memory.get_hindsight_client") as get_client:
-            get_client.return_value.recall.return_value = response
+            get_client.return_value.arecall = AsyncMock(return_value=response)
+            get_client.return_value.aclose = AsyncMock()
             results = search_feedback("missing")
 
         self.assertEqual(results, [])
+
+    def test_reflection_runs_inside_an_active_event_loop(self):
+        response = SimpleNamespace(text="Hindsight reflection.")
+
+        async def invoke_from_running_loop():
+            with patch("memory.get_hindsight_client") as get_client:
+                get_client.return_value.areflect = AsyncMock(
+                    return_value=response
+                )
+                get_client.return_value.aclose = AsyncMock()
+
+                answer = analyze_feedback_history("recurring complaints")
+
+                self.assertEqual(answer, "Hindsight reflection.")
+                get_client.return_value.areflect.assert_awaited_once_with(
+                    bank_id="pulseloop-feedback",
+                    query="recurring complaints",
+                    budget="mid",
+                )
+                get_client.return_value.aclose.assert_awaited_once()
+
+        asyncio.run(invoke_from_running_loop())
 
     def test_decision_hindsight_failure_does_not_hide_error(self):
         decision = {

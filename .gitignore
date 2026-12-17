@@ -18,6 +18,10 @@ __pycache__/
 *.tmp
 *.temp
 
+# Local article and submission assets
+PulseLoop AI _ Feedback Intelligence - Google Chrome 2026-12-16 15-31-15.mp4
+PulseLoop_AI_Technical_Article_Titles.pdf
+
 data/*.db
 data/*.sqlite
 data/*.sqlite3
